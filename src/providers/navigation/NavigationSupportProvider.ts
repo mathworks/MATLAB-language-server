@@ -1,6 +1,6 @@
 // Copyright 2022 - 2025 The MathWorks, Inc.
 
-import { DefinitionParams, DocumentSymbolParams, Location, Range, ReferenceParams, SymbolInformation, SymbolKind, TextDocuments } from 'vscode-languageserver'
+import { DefinitionParams, DocumentSymbol, Location, Range, ReferenceParams, SymbolInformation, SymbolKind, TextDocuments } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import FileInfoIndex, {
     FunctionContainer, MatlabClassdefInfo, MatlabClassInfo, MatlabCodeInfo, MatlabFunctionScopeInfo,
@@ -17,6 +17,7 @@ import PathResolver from './PathResolver'
 import NotificationService, { Notification } from '../../notifications/NotificationService'
 import * as SymbolSearchService from '../../indexing/SymbolSearchService'
 import { DocumentUri } from 'vscode-languageserver-types'
+import { areRangesEqual } from '../../utils/RangeUtils'
 
 class NavigationSupportProvider {
     constructor (
@@ -58,18 +59,36 @@ class NavigationSupportProvider {
                 uri, params.position, this.fileInfoIndex, documentManager, this.pathResolver, this.indexer, requestType
             )
         } else {
-            return SymbolSearchService.findReferences(uri, params.position, this.fileInfoIndex, documentManager, requestType)
+            const references = SymbolSearchService.findReferences(uri, params.position, this.fileInfoIndex, documentManager, requestType)
+            if (!((params as ReferenceParams).context?.includeDeclaration ?? true)) {
+                const { definitions } = SymbolSearchService.findReferencesAndDefinitions(
+                    uri, params.position, this.fileInfoIndex, documentManager, requestType
+                )
+                return references.filter(reference => !definitions.some(definition =>
+                    reference.uri === definition.uri && areRangesEqual(reference.range, definition.range)
+                ))
+            }
+            return references
         }
     }
 
     /**
      *
-     * @param params Parameters for the document symbol request
+     * @param uri The URI of the document
      * @param documentManager The text document manager
      * @param requestType The type of request
+     * @param hierarchicalDocumentSymbolSupport Whether the client supports hierarchical document symbols
      * @returns Array of symbols found in the document
      */
-    async handleDocumentSymbol (uri: DocumentUri, documentManager: TextDocuments<TextDocument>, requestType: RequestType): Promise<SymbolInformation[]> {
+    handleDocumentSymbol (uri: DocumentUri, documentManager: TextDocuments<TextDocument>, requestType: RequestType): Promise<SymbolInformation[]>
+    handleDocumentSymbol (
+        uri: DocumentUri, documentManager: TextDocuments<TextDocument>, requestType: RequestType,
+        hierarchicalDocumentSymbolSupport: boolean
+    ): Promise<SymbolInformation[] | DocumentSymbol[]>
+    async handleDocumentSymbol (
+        uri: DocumentUri, documentManager: TextDocuments<TextDocument>, requestType: RequestType,
+        hierarchicalDocumentSymbolSupport = false
+    ): Promise<SymbolInformation[] | DocumentSymbol[]> {
         // Get or wait for the MATLAB connection to handle files opened before MATLAB is ready.
         // We do not want to trigger MATLAB to launch due to the frequency of this callback.
         // However, simply returning [] in this case could cause a delay between MATLAB started
@@ -107,6 +126,12 @@ class NavigationSupportProvider {
             return []
         }
 
+        this._sendSectionRangesForHighlighting(codeInfo, uri)
+
+        if (hierarchicalDocumentSymbolSupport) {
+            return this._createHierarchicalDocumentSymbols(codeInfo)
+        }
+
         // Result symbols in document
         const result: SymbolInformation[] = []
 
@@ -118,7 +143,7 @@ class NavigationSupportProvider {
         }
 
         const classdef: MatlabClassdefInfo | undefined = codeInfo.globalScopeInfo.classScope?.classdefInfo
-        if (classdef) {
+        if (classdef != null) {
             pushSymbol(classdef.declarationNameId.name, SymbolKind.Class, classdef.range)
 
             const classInfo = classdef.classInfo
@@ -142,9 +167,75 @@ class NavigationSupportProvider {
             }
         })
 
-        this._sendSectionRangesForHighlighting(codeInfo, uri)
+        return result
+    }
+
+    private _createHierarchicalDocumentSymbols (codeInfo: MatlabCodeInfo): DocumentSymbol[] {
+        const result: DocumentSymbol[] = []
+
+        const classdef: MatlabClassdefInfo | undefined = codeInfo.globalScopeInfo.classScope?.classdefInfo
+        if (classdef != null) {
+            const children: DocumentSymbol[] = []
+            const classInfo = classdef.classInfo
+
+            classInfo.enumerations.forEach(enumInfo => children.push(
+                DocumentSymbol.create(enumInfo.name, undefined, SymbolKind.EnumMember, enumInfo.range, enumInfo.range)
+            ))
+            classInfo.properties.forEach(propInfo => children.push(
+                DocumentSymbol.create(propInfo.name, undefined, SymbolKind.Property, propInfo.range, propInfo.range)
+            ))
+            classdef.methodsBlocks.forEach(blockInfo => children.push(
+                DocumentSymbol.create(blockInfo.name, undefined, SymbolKind.Method, blockInfo.range, blockInfo.range)
+            ))
+            classdef.enumerationsBlocks.forEach(blockInfo => children.push(
+                DocumentSymbol.create(blockInfo.name, undefined, SymbolKind.EnumMember, blockInfo.range, blockInfo.range)
+            ))
+            classdef.propertiesBlocks.forEach(blockInfo => children.push(
+                DocumentSymbol.create(blockInfo.name, undefined, SymbolKind.Property, blockInfo.range, blockInfo.range)
+            ))
+            classInfo.functionScopes.forEach(functionInfo => {
+                const functionScopeInfo = functionInfo.functionScopeInfo
+                if (functionScopeInfo != null && functionScopeInfo.parentScope === classdef) {
+                    children.push(this._createFunctionDocumentSymbol(functionScopeInfo))
+                }
+            })
+
+            result.push(DocumentSymbol.create(
+                classdef.declarationNameId.name, undefined, SymbolKind.Class,
+                classdef.range, classdef.declarationNameId.range, children
+            ))
+        }
+
+        codeInfo.globalScopeInfo.functionScopes.forEach(functionInfo => {
+            if (functionInfo.functionScopeInfo != null) {
+                result.push(this._createFunctionDocumentSymbol(functionInfo.functionScopeInfo))
+            }
+        })
+
+        codeInfo.sections.forEach(sectionInfo => {
+            if (sectionInfo.isExplicit) {
+                result.push(DocumentSymbol.create(
+                    sectionInfo.name, undefined, SymbolKind.Module, sectionInfo.range, sectionInfo.range
+                ))
+            }
+        })
 
         return result
+    }
+
+    private _createFunctionDocumentSymbol (functionScopeInfo: MatlabFunctionScopeInfo): DocumentSymbol {
+        const children: DocumentSymbol[] = []
+        functionScopeInfo.functionScopes.forEach(functionInfo => {
+            if (functionInfo.functionScopeInfo != null) {
+                children.push(this._createFunctionDocumentSymbol(functionInfo.functionScopeInfo))
+            }
+        })
+
+        return DocumentSymbol.create(
+            functionScopeInfo.declarationNameId.name, undefined,
+            functionScopeInfo.functionInfo.isMethod ? SymbolKind.Method : SymbolKind.Function,
+            functionScopeInfo.range, functionScopeInfo.declarationNameId.range, children
+        )
     }
 
     private _getAllFunctionScopesInFile (codeInfo: MatlabCodeInfo): MatlabFunctionScopeInfo[] {
@@ -154,15 +245,16 @@ class NavigationSupportProvider {
     }
 
     private _getAllFunctionScopesInFileAcc (scope: FunctionContainer, functionScopes: MatlabFunctionScopeInfo[]): void {
-        if (scope instanceof MatlabGlobalScopeInfo && scope.classScope) {
+        if (scope instanceof MatlabGlobalScopeInfo && scope.classScope != null) {
             this._getAllFunctionScopesInFileAcc(scope.classScope, functionScopes)
         }
 
         for (const functionInfo of scope.functionScopes.values()) {
             const functionScopeInfo = functionInfo.functionScopeInfo
-            if (functionScopeInfo && (!(scope instanceof MatlabClassInfo)
-                                      || functionScopeInfo.parentScope instanceof MatlabClassdefInfo))
-            {
+            if (
+                functionScopeInfo != null &&
+                (!(scope instanceof MatlabClassInfo) || functionScopeInfo.parentScope instanceof MatlabClassdefInfo)
+            ) {
                 functionScopes.push(functionScopeInfo)
                 this._getAllFunctionScopesInFileAcc(functionScopeInfo, functionScopes)
             }

@@ -78,6 +78,7 @@ export async function startServer (): Promise<void> {
     const executeCommandProvider = new ExecuteCommandProvider(lintingSupportProvider)
     const completionSupportProvider = new CompletionSupportProvider(matlabLifecycleManager, mvm)
     const navigationSupportProvider = new NavigationSupportProvider(matlabLifecycleManager, fileInfoIndex, indexer, documentIndexer, pathResolver)
+    let supportsHierarchicalDocumentSymbols = false
     const renameSymbolProvider = new RenameSymbolProvider(matlabLifecycleManager, documentIndexer, fileInfoIndex)
     const highlightSymbolProvider = new HighlightSymbolProvider(matlabLifecycleManager, documentIndexer, indexer, fileInfoIndex)
     const semanticTokensProvider = new SemanticTokensProvider(matlabLifecycleManager, documentIndexer, fileInfoIndex)
@@ -119,6 +120,7 @@ export async function startServer (): Promise<void> {
 
     // Handles an initialization request
     connection.onInitialize((params: InitializeParams) => {
+        supportsHierarchicalDocumentSymbols = params.capabilities.textDocument?.documentSymbol?.hierarchicalDocumentSymbolSupport === true
         ClientCapabilitiesManager.initialize(params.capabilities)
 
         // Defines the capabilities supported by this language server
@@ -381,7 +383,9 @@ export async function startServer (): Promise<void> {
     })
 
     connection.onDocumentSymbol(async params => {
-        return await navigationSupportProvider.handleDocumentSymbol(params.textDocument.uri, documentManager, RequestType.DocumentSymbol)
+        return await navigationSupportProvider.handleDocumentSymbol(
+            params.textDocument.uri, documentManager, RequestType.DocumentSymbol, supportsHierarchicalDocumentSymbols
+        )
     })
 
     // Start listening to open/change/close text document events

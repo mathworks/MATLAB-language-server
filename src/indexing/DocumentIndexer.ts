@@ -12,6 +12,7 @@ const INDEXING_DELAY = 500 // Delay (in ms) after keystroke before attempting to
  */
 export default class DocumentIndexer {
     private readonly pendingFilesToIndex = new Map<string, NodeJS.Timeout>()
+    private readonly indexingTasks = new Map<string, Promise<void>>()
     private onIndexed?: (uri: string) => void
 
     constructor (
@@ -42,8 +43,35 @@ export default class DocumentIndexer {
      * @param textDocument The document being indexed
      */
     indexDocument (textDocument: TextDocument): void {
-        void this.indexer.indexDocument(textDocument)
+        this.clearTimerForDocumentUri(textDocument.uri)
+        void this.startIndexingDocument(textDocument)
         this.onIndexed?.(textDocument.uri)
+    }
+
+    /**
+     * Starts indexing immediately, or queues indexing behind the current task for the same URI.
+     * Serializing tasks prevents an older parse from overwriting newer cached data.
+     */
+    private startIndexingDocument (textDocument: TextDocument): Promise<void> {
+        const uri = textDocument.uri
+        const previousIndexingTask = this.indexingTasks.get(uri)
+        const indexingTask = previousIndexingTask == null
+            ? this.indexer.indexDocument(textDocument)
+            : previousIndexingTask.then(
+                async () => { await this.indexer.indexDocument(textDocument) },
+                async () => { await this.indexer.indexDocument(textDocument) }
+            )
+
+        this.indexingTasks.set(uri, indexingTask)
+
+        const clearIndexingTask = (): void => {
+            if (this.indexingTasks.get(uri) === indexingTask) {
+                this.indexingTasks.delete(uri)
+            }
+        }
+        void indexingTask.then(clearIndexingTask, clearIndexingTask)
+
+        return indexingTask
     }
 
     /**
@@ -70,10 +98,14 @@ export default class DocumentIndexer {
         const uri = textDocument.uri
         if (this.pendingFilesToIndex.has(uri)) {
             this.clearTimerForDocumentUri(uri)
-            await this.indexer.indexDocument(textDocument)
-        }
-        if (!this.fileInfoIndex.codeInfoCache.has(uri)) {
-            await this.indexer.indexDocument(textDocument)
+            await this.startIndexingDocument(textDocument)
+        } else {
+            const indexingTask = this.indexingTasks.get(uri)
+            if (indexingTask != null) {
+                await indexingTask
+            } else if (!this.fileInfoIndex.codeInfoCache.has(uri)) {
+                await this.startIndexingDocument(textDocument)
+            }
         }
 
         this.onIndexed?.(uri)

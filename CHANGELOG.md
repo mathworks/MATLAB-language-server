@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Prevent stale document-symbol results and out-of-order cache updates while documents are being re-indexed (Addresses [mathworks/MATLAB-language-server#97](https://github.com/mathworks/MATLAB-language-server/issues/97))
+- Return hierarchical document symbols with declaration-name selection ranges when supported by the client (Addresses [mathworks/MATLAB-language-server#95](https://github.com/mathworks/MATLAB-language-server/issues/95))
+- Honor `context.includeDeclaration` for reference requests (Addresses [mathworks/MATLAB-language-server#96](https://github.com/mathworks/MATLAB-language-server/issues/96))
+
 ## [1.3.16] - 2026-11-12
 - Applied patches for CVE-2026-110095, CVE-2026-110180, CVE-2026-110306, CVE-2026-110725, CVE-2026-112943, and CVE-2026-112946
 
