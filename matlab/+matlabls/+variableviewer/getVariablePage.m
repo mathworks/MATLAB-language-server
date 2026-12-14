@@ -1,30 +1,32 @@
-function response = getVariablePage(varName, startRow, startCol, workspace)
+function response = getVariablePage(varName, startRow, startCol, pageRows, pageCols, workspace)
     %GETVARIABLEPAGE Return a page of data and metadata for a variable.
     %
-    % response = getVariablePage("A", 1, 1)
-    % response = getVariablePage("T", 1, 1, "base")
+    % response = getVariablePage("A", 1, 1, 50, 20)
+    % response = getVariablePage("T", 1, 1, 50, 20, "base")
+    % response = getVariablePage("T", 1, 1, 50, 20, snapshot)
     %
     % startRow and startCol are 1-based indices specifying the top-left
-    % corner of the page window into the variable's data.
+    % corner of the page window into the variable's data. pageRows and
+    % pageCols give the largest window returned; it is clipped at the
+    % variable's edges. workspace is a workspace name, or a CopySnapshot,
+    % whose stored value is formatted instead of the live variable.
 
     % Copyright 2026 The MathWorks, Inc.
 
-    if nargin < 4
+    if nargin < 6
         workspace = "base";
     end
 
+    % The grid and copy both call this with their own sizes, so that copied text is formatted by
+    % exactly the same code as displayed text
+    validateattributes(pageRows, {'numeric'}, {'scalar', 'integer', 'positive'});
+    validateattributes(pageCols, {'numeric'}, {'scalar', 'integer', 'positive'});
+
     if ~isMATLABReleaseOlderThan("R2027a")
-        response = getPage(varName, startRow, startCol, workspace);
+        response = getPage(varName, startRow, startCol, pageRows, pageCols, workspace);
     else
-        response = getPageLegacy(varName, startRow, startCol, workspace);
+        response = getPageLegacy(varName, startRow, startCol, pageRows, pageCols, workspace);
     end
-end
-
-%% Constants
-
-function [rows, cols] = pageSize()
-    rows = 50;
-    cols = 20;
 end
 
 %% Support checks
@@ -41,11 +43,10 @@ function tf = isResponseSupported(response)
 end
 
 %% R2027a+ path — delegates to the internal pipeline
-function response = getPage(varName, startRow, startCol, workspace)
-    [pageRows, pageCols] = pageSize();
+function response = getPage(varName, startRow, startCol, pageRows, pageCols, workspace)
     response = matlab.datatools.uiservices.variabledisplay.internal.pipeline.getVariableView(...
         varName, ...
-        Workspace=workspace, ...
+        Workspace=pipelineWorkspace(workspace), ...
         StartRow=startRow, ...
         StartCol=startCol, ...
         FlattenColumns=true, ...
@@ -53,7 +54,23 @@ function response = getPage(varName, startRow, startCol, workspace)
         MetadataFcn=@addSparseTallFlags);
 
     if ~isResponseSupported(response)
-        response.preview = unsupportedPreview(evalin(workspace, varName));
+        response.preview = unsupportedPreview(readValue(varName, workspace));
+    end
+end
+
+function ws = pipelineWorkspace(workspace)
+    if isa(workspace, 'matlabls.variableviewer.CopySnapshot')
+        ws = workspace.pipelineWorkspace();
+    else
+        ws = workspace;
+    end
+end
+
+function value = readValue(varName, workspace)
+    if isa(workspace, 'matlabls.variableviewer.CopySnapshot')
+        value = workspace.Value;
+    else
+        value = evalin(workspace, varName);
     end
 end
 
@@ -63,10 +80,8 @@ function metadata = addSparseTallFlags(metadata, varValue)
 end
 
 %% Legacy path — evalin once, build metadata, return cells or preview
-function response = getPageLegacy(varName, startRow, startCol, workspace)
-    [pageRows, pageCols] = pageSize();
-
-    varValue = evalin(workspace, varName);
+function response = getPageLegacy(varName, startRow, startCol, pageRows, pageCols, workspace)
+    varValue = readValue(varName, workspace);
 
     response.metadata.size = size(varValue);
     response.metadata.dataType = string(class(varValue));
