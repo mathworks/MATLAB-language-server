@@ -1,4 +1,4 @@
-// Copyright 2022 - 2025 The MathWorks, Inc.
+// Copyright 2022 - 2026 The MathWorks, Inc.
 
 import { execFile, ExecFileException } from 'child_process'
 import { CodeAction, CodeActionKind, CodeActionParams, Command, Diagnostic, DiagnosticSeverity, Position, Range, TextDocumentEdit, TextEdit, VersionedTextDocumentIdentifier, WorkspaceEdit } from 'vscode-languageserver'
@@ -43,6 +43,7 @@ class LintingSupportProvider {
     }
 
     private readonly _pendingFilesToLint = new Map<string, NodeJS.Timeout>()
+    private readonly _activeLintRequests = new Map<string, symbol>()
     private readonly _availableCodeActions = new Map<string, CodeAction[]>()
 
     constructor (private readonly matlabLifecycleManager: MatlabLifecycleManager, private readonly mvm: MVM) {}
@@ -69,53 +70,61 @@ class LintingSupportProvider {
      * Lints the document and displays diagnostics.
      *
      * @param textDocument The document being linted
-     * @param connection The language server connection
      */
     async lintDocument (textDocument: TextDocument): Promise<void> {
         const uri = textDocument.uri
         this.clearTimerForDocumentUri(uri)
-        this.clearCodeActionsForDocumentUri(uri)
+        this._availableCodeActions.delete(uri)
 
+        const request = Symbol('lint request')
+        this._activeLintRequests.set(uri, request)
+        try {
+            const lintData = await this.getLintData(textDocument)
+            if (this._activeLintRequests.get(uri) !== request) {
+                return
+            }
+
+            const { diagnostics, codeActions } = this.processLintResults(uri, lintData)
+            this._availableCodeActions.set(uri, codeActions)
+            void ClientConnection.getConnection().sendDiagnostics({ uri, diagnostics })
+        } finally {
+            if (this._activeLintRequests.get(uri) === request) {
+                this._activeLintRequests.delete(uri)
+            }
+        }
+    }
+
+    clearDiagnosticsForDocument (textDocument: TextDocument): void {
+        const uri = textDocument.uri
+        this.clearTimerForDocumentUri(uri)
+        this._activeLintRequests.delete(uri)
+        this._availableCodeActions.delete(uri)
+        void ClientConnection.getConnection().sendDiagnostics({
+            uri,
+            diagnostics: []
+        })
+    }
+
+    private async getLintData (textDocument: TextDocument): Promise<string[]> {
         const matlabConnection = await this.matlabLifecycleManager.getMatlabConnection()
-        const isMatlabAvailable = matlabConnection != null
-
+        const { uri } = textDocument
         const fileName = FileNameUtils.getFilePathFromUri(uri, true)
-
-        let lintData: string[] = []
         const code = textDocument.getText()
 
         const analysisLimit = (await ConfigurationManager.getConfiguration()).maxFileSizeForAnalysis
         if (analysisLimit > 0 && code.length > analysisLimit) {
-            this.clearDiagnosticsForDocument(textDocument) // Clear document to handle setting changing value
-            return
+            return []
         }
 
-        if (isMatlabAvailable) {
-            // Use MATLAB-based linting for better results and fixes
-            lintData = await this.getLintResultsFromMatlab(code, fileName)
-        } else if (FileNameUtils.isMFile(uri)) {
-            // Try to use mlint executable for basic linting
-            lintData = await this.getLintResultsFromExecutable(fileName)
+        if (matlabConnection != null) {
+            return await this.getLintResultsFromMatlab(code, fileName)
         }
 
-        const lintResults = this.processLintResults(uri, lintData)
-        const diagnostics = lintResults.diagnostics
+        if (FileNameUtils.isMFile(uri)) {
+            return await this.getLintResultsFromExecutable(fileName)
+        }
 
-        // Store code actions
-        this._availableCodeActions.set(uri, lintResults.codeActions)
-
-        // Report diagnostics
-        void ClientConnection.getConnection().sendDiagnostics({
-            uri,
-            diagnostics
-        })
-    }
-
-    clearDiagnosticsForDocument (textDocument: TextDocument): void {
-        void ClientConnection.getConnection().sendDiagnostics({
-            uri: textDocument.uri,
-            diagnostics: []
-        })
+        return []
     }
 
     /**
@@ -245,15 +254,6 @@ class LintingSupportProvider {
             clearTimeout(timerId)
             this._pendingFilesToLint.delete(uri)
         }
-    }
-
-    /**
-     * Clears any cached code actions for the provided document URI.
-     *
-     * @param uri The document URI
-     */
-    private clearCodeActionsForDocumentUri (uri: string): void {
-        this._availableCodeActions.set(uri, [])
     }
 
     /**
