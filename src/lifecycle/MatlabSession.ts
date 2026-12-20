@@ -22,9 +22,9 @@ import * as FileNameUtils from '../utils/FileNameUtils'
 import Licensing from '../licensing'
 import { startLicensingServer } from '../licensing/server'
 import { staticFolderPath } from '../licensing/config'
-import ClientConnection from '../ClientConnection'
 import { WorkspaceFolder } from 'vscode-languageserver'
 import ClientCapabilitiesManager from './ClientCapabilitiesManager'
+import { getWorkspaceFolders } from '../utils/WorkspaceFolderUtils'
 
 interface MatlabStartupInfo {
     pid: number
@@ -137,10 +137,9 @@ async function startMatlabSession (environmentVariables: NodeJS.ProcessEnv): Pro
         })
 
         // Get launch directory for MATLAB
-        const clientConnection = ClientConnection.getConnection()
         let workspaceFolders: WorkspaceFolder[] | null = null
         if (ClientCapabilitiesManager.hasWorkspaceFolders()) {
-            workspaceFolders = await clientConnection.workspace.getWorkspaceFolders()
+            workspaceFolders = await getWorkspaceFolders()
         }
 
         let launchDirectory: string | null = null
