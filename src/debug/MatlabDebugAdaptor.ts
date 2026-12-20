@@ -4,6 +4,7 @@ import * as debug from '@vscode/debugadapter'
 import { DebugProtocol } from '@vscode/debugprotocol';
 import { DebugServices, BreakpointInfo } from './DebugServices'
 import { ResolvablePromise, createResolvablePromise } from '../utils/PromiseUtils'
+import { stripHotlinkMarkup } from '../utils/HotlinkUtils'
 import { IMVM, MVMError, MatlabMVMConnectionState } from '../mvm/impl/MVM';
 import fs from 'node:fs';
 
@@ -747,7 +748,7 @@ export default class MatlabDebugAdaptor {
             return;
         }
 
-        let result = maybeResult.result[0] as string;
+        let result = stripHotlinkMarkup(maybeResult.result[0] as string);
 
         // eslint-disable-next-line no-control-regex
         result = result.replace(/(\[|\]|\{|\})\x08/g, '');
