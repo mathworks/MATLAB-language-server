@@ -39,6 +39,7 @@ import GraphicsPrewarmService from './lifecycle/GraphicsPrewarmService'
 import TestingService from './providers/testing/TestingService'
 
 import { handleDefaultEditorConfigChange, setDefaultEditorVsCode } from './utils/DefaultEditorUtils'
+import { setInitialWorkspaceFolders } from './utils/WorkspaceFolderUtils'
 import FileInfoIndex from './indexing/FileInfoIndex'
 import ProjectEventNotifier from './projects/ProjectEventNotifier'
 
@@ -120,6 +121,7 @@ export async function startServer (): Promise<void> {
     // Handles an initialization request
     connection.onInitialize((params: InitializeParams) => {
         ClientCapabilitiesManager.initialize(params.capabilities)
+        setInitialWorkspaceFolders(params.workspaceFolders)
 
         // Defines the capabilities supported by this language server
         const initResult: InitializeResult = {

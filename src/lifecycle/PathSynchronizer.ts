@@ -9,6 +9,7 @@ import path from 'path'
 import MVM, { IMVM, MatlabMVMConnectionState } from '../mvm/impl/MVM'
 import parse from '../mvm/MdaParser'
 import * as FileNameUtils from '../utils/FileNameUtils'
+import { getWorkspaceFolders } from '../utils/WorkspaceFolderUtils'
 
 export default class PathSynchronizer {
     constructor (private readonly matlabLifecycleManager: MatlabLifecycleManager, private readonly mvm: MVM) {}
@@ -47,7 +48,7 @@ export default class PathSynchronizer {
             return
         }
 
-        const workspaceFolders = await clientConnection.workspace.getWorkspaceFolders()
+        const workspaceFolders = await getWorkspaceFolders(clientConnection)
         if (workspaceFolders == null || workspaceFolders.length === 0) {
             // No workspace folders - no action needs to be taken
             return

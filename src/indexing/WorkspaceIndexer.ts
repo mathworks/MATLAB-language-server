@@ -5,6 +5,7 @@ import ClientCapabilitiesManager from '../lifecycle/ClientCapabilitiesManager'
 import ConfigurationManager from '../lifecycle/ConfigurationManager'
 import Indexer from './Indexer'
 import ClientConnection from '../ClientConnection'
+import { getWorkspaceFolders } from '../utils/WorkspaceFolderUtils'
 
 /**
  * Handles indexing files in the user's workspace to gather data about classes,
@@ -39,7 +40,7 @@ export default class WorkspaceIndexer {
             return
         }
 
-        const folders = await ClientConnection.getConnection().workspace.getWorkspaceFolders()
+        const folders = await getWorkspaceFolders(ClientConnection.getConnection())
 
         if (folders == null) {
             return
