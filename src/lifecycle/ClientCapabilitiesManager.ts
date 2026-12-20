@@ -47,6 +47,11 @@ class ClientCapabilitiesManager {
         return this.getCapabilities()?.workspace?.semanticTokens?.refreshSupport === true
     }
 
+    /** Whether the client supports hierarchical `DocumentSymbol` results for `textDocument/documentSymbol`. */
+    hasHierarchicalDocumentSymbolSupport (): boolean {
+        return this.getCapabilities()?.textDocument?.documentSymbol?.hierarchicalDocumentSymbolSupport === true
+    }
+
     /** Private getter which allows for logging a warning if not yet initialized. */
     private getCapabilities (): ClientCapabilities | null {
         if (this.clientCapabilities == null) {

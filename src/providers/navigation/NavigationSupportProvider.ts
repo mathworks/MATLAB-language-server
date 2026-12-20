@@ -1,6 +1,6 @@
-// Copyright 2022 - 2025 The MathWorks, Inc.
+// Copyright 2022 - 2026 The MathWorks, Inc.
 
-import { DefinitionParams, DocumentSymbolParams, Location, Range, ReferenceParams, SymbolInformation, SymbolKind, TextDocuments } from 'vscode-languageserver'
+import { DefinitionParams, DocumentSymbol, DocumentSymbolParams, Location, Range, ReferenceParams, SymbolInformation, SymbolKind, TextDocuments } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import FileInfoIndex, {
     FunctionContainer, MatlabClassdefInfo, MatlabClassInfo, MatlabCodeInfo, MatlabFunctionScopeInfo,
@@ -17,6 +17,16 @@ import PathResolver from './PathResolver'
 import NotificationService, { Notification } from '../../notifications/NotificationService'
 import * as SymbolSearchService from '../../indexing/SymbolSearchService'
 import { DocumentUri } from 'vscode-languageserver-types'
+import ClientCapabilitiesManager from '../../lifecycle/ClientCapabilitiesManager'
+import { rangeContains } from '../../utils/RangeUtils'
+import { isPositionLessThan } from '../../utils/PositionUtils'
+
+interface DocumentSymbolEntry {
+    name: string
+    kind: SymbolKind
+    range: Range
+    selectionRange: Range
+}
 
 class NavigationSupportProvider {
     constructor (
@@ -67,9 +77,11 @@ class NavigationSupportProvider {
      * @param params Parameters for the document symbol request
      * @param documentManager The text document manager
      * @param requestType The type of request
-     * @returns Array of symbols found in the document
+     * @returns Array of symbols found in the document. If the client supports hierarchical
+     *     document symbols, these are nested DocumentSymbols whose selectionRange is the
+     *     symbol's name. Otherwise, these are flat SymbolInformation objects.
      */
-    async handleDocumentSymbol (uri: DocumentUri, documentManager: TextDocuments<TextDocument>, requestType: RequestType): Promise<SymbolInformation[]> {
+    async handleDocumentSymbol (uri: DocumentUri, documentManager: TextDocuments<TextDocument>, requestType: RequestType): Promise<SymbolInformation[] | DocumentSymbol[]> {
         // Get or wait for the MATLAB connection to handle files opened before MATLAB is ready.
         // We do not want to trigger MATLAB to launch due to the frequency of this callback.
         // However, simply returning [] in this case could cause a delay between MATLAB started
@@ -107,19 +119,21 @@ class NavigationSupportProvider {
             return []
         }
 
-        // Result symbols in document
-        const result: SymbolInformation[] = []
+        // Symbols found in document
+        const entries: DocumentSymbolEntry[] = []
 
         /**
-         * Push symbol info to result set
+         * Push symbol info to entry set
          */
-        function pushSymbol (name: string, kind: SymbolKind, symbolRange: Range): void {
-            result.push(SymbolInformation.create(name, kind, symbolRange, uri))
+        function pushSymbol (name: string, kind: SymbolKind, symbolRange: Range, nameRange?: Range): void {
+            // The selection range must be contained within the full range
+            const selectionRange = nameRange != null && rangeContains(symbolRange, nameRange) ? nameRange : symbolRange
+            entries.push({ name, kind, range: symbolRange, selectionRange })
         }
 
         const classdef: MatlabClassdefInfo | undefined = codeInfo.globalScopeInfo.classScope?.classdefInfo
         if (classdef) {
-            pushSymbol(classdef.declarationNameId.name, SymbolKind.Class, classdef.range)
+            pushSymbol(classdef.declarationNameId.name, SymbolKind.Class, classdef.range, classdef.declarationNameId.range)
 
             const classInfo = classdef.classInfo
 
@@ -133,7 +147,8 @@ class NavigationSupportProvider {
         this._getAllFunctionScopesInFile(codeInfo).forEach(functionScopeInfo => pushSymbol(
             functionScopeInfo.declarationNameId.name,
             functionScopeInfo.functionInfo.isMethod ? SymbolKind.Method : SymbolKind.Function,
-            functionScopeInfo.range
+            functionScopeInfo.range,
+            functionScopeInfo.declarationNameId.range
         ))
 
         codeInfo.sections.forEach(sectionInfo => {
@@ -144,7 +159,63 @@ class NavigationSupportProvider {
 
         this._sendSectionRangesForHighlighting(codeInfo, uri)
 
-        return result
+        if (ClientCapabilitiesManager.hasHierarchicalDocumentSymbolSupport()) {
+            return this._buildDocumentSymbolTree(entries)
+        }
+
+        return entries.map(entry => SymbolInformation.create(entry.name, entry.kind, entry.range, uri))
+    }
+
+    /**
+     * Nests symbols based on range containment: each symbol becomes a child of the
+     * innermost preceding symbol whose range contains it. This mirrors how clients
+     * (e.g. VS Code) arrange flat SymbolInformation results into an outline.
+     *
+     * @param entries The symbols found in the document
+     * @returns The top-level document symbols, with nested children
+     */
+    private _buildDocumentSymbolTree (entries: DocumentSymbolEntry[]): DocumentSymbol[] {
+        // Sort by start position, with enclosing (longer) ranges first. Ties keep their original order.
+        const sortedEntries = entries
+            .map((entry, index) => ({ entry, index }))
+            .sort((a, b) => {
+                const rangeA = a.entry.range
+                const rangeB = b.entry.range
+                if (isPositionLessThan(rangeA.start, rangeB.start)) return -1
+                if (isPositionLessThan(rangeB.start, rangeA.start)) return 1
+                if (isPositionLessThan(rangeB.end, rangeA.end)) return -1
+                if (isPositionLessThan(rangeA.end, rangeB.end)) return 1
+                return a.index - b.index
+            })
+            .map(({ entry }) => entry)
+
+        const roots: DocumentSymbol[] = []
+        const parentStack: DocumentSymbol[] = []
+
+        for (const entry of sortedEntries) {
+            const symbol: DocumentSymbol = {
+                name: entry.name,
+                kind: entry.kind,
+                range: entry.range,
+                selectionRange: entry.selectionRange
+            }
+
+            while (parentStack.length > 0 && !rangeContains(parentStack[parentStack.length - 1].range, entry.range)) {
+                parentStack.pop()
+            }
+
+            const parent = parentStack[parentStack.length - 1]
+            if (parent != null) {
+                parent.children = parent.children ?? []
+                parent.children.push(symbol)
+            } else {
+                roots.push(symbol)
+            }
+
+            parentStack.push(symbol)
+        }
+
+        return roots
     }
 
     private _getAllFunctionScopesInFile (codeInfo: MatlabCodeInfo): MatlabFunctionScopeInfo[] {
