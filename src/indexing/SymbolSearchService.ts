@@ -13,6 +13,7 @@ import * as fs from 'fs/promises'
 import Indexer from './Indexer'
 import { URI } from 'vscode-uri'
 import { isPositionWithinRange } from '../utils/PositionUtils'
+import { areRangesEqual } from '../utils/RangeUtils'
 
 export enum RequestType {
     Definition,
@@ -67,11 +68,12 @@ export interface RefsAndDefsResult {
  *     document at the given URI if it has been indexed)
  * @param documentManager The document manager
  * @param requestType The type of request being made (used for telemetry reporting)
+ * @param includeDeclaration Whether to include the declaration/definition locations of the identifier
  * @returns Locations of the references for the identifier at the given position
  */
 export function findReferences (
     uri: string, position: Position, fileInfoIndex: FileInfoIndex, documentManager: TextDocuments<TextDocument>,
-    requestType: RequestType
+    requestType: RequestType, includeDeclaration = true
 ): Location[] {
     const refsParams = getScopedIdAndCodeInfo(
         uri, position, fileInfoIndex, documentManager, requestType
@@ -84,7 +86,13 @@ export function findReferences (
     const [scopedId, codeInfo] = refsParams
 
     reportTelemetry(requestType)
-    return findRefsOrDefs(scopedId, codeInfo, ResultType.References)
+
+    if (includeDeclaration) {
+        return findRefsOrDefs(scopedId, codeInfo, ResultType.References)
+    }
+
+    const { references, definitions } = findRefsOrDefs(scopedId, codeInfo, ResultType.All)
+    return references.filter(ref => !definitions.some(def => def.uri === ref.uri && areRangesEqual(def.range, ref.range)))
 }
 
 /**
