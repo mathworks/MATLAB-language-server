@@ -1,6 +1,6 @@
-// Copyright 2022 - 2025 The MathWorks, Inc.
+// Copyright 2022 - 2026 The MathWorks, Inc.
 
-import { CompletionItem, CompletionItemKind, CompletionList, CompletionParams, ParameterInformation, Position, SignatureHelp, SignatureHelpParams, SignatureInformation, TextDocuments, InsertTextFormat } from 'vscode-languageserver'
+import { CompletionItem, CompletionItemKind, CompletionList, CompletionParams, ParameterInformation, Position, SignatureHelp, SignatureHelpParams, SignatureInformation, TextDocuments, InsertTextFormat, TextEdit } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import MatlabLifecycleManager from '../../lifecycle/MatlabLifecycleManager'
 import ConfigurationManager, { Argument } from '../../lifecycle/ConfigurationManager'
@@ -128,7 +128,7 @@ class CompletionSupportProvider {
 
         const completionData = await this.retrieveCompletionDataForDocument(doc, params.position)
 
-        return this.parseCompletionItems(completionData)
+        return this.parseCompletionItems(completionData, { document: doc, position: params.position })
     }
 
     /**
@@ -217,9 +217,10 @@ class CompletionSupportProvider {
      * Parses the raw completion data to extract possible auto-completions.
      *
      * @param completionData The raw completion data
+     * @param editor The document and cursor for editor completion requests
      * @returns A list of completion items
      */
-    private parseCompletionItems (completionData: MCompletionData): CompletionList {
+    private parseCompletionItems (completionData: MCompletionData, editor?: { document: TextDocument, position: Position }): CompletionList {
         const completionItems: CompletionItem[] = []
 
         const completionsMap = new Map<string, CompletionMapValue>()
@@ -259,6 +260,11 @@ class CompletionSupportProvider {
             if (completionData.kind === CompletionItemKind.Snippet) {
                 completionItem.insertText = completionData.insertText
                 completionItem.insertTextFormat = InsertTextFormat.Snippet
+            } else if (editor != null && completionData.kind === CompletionItemKind.Text) {
+                const edit = this.getQuotedCompletionEdit(completionName, completionData.extraData?.bounds, editor.document, editor.position)
+                if (edit != null) {
+                    completionItem.textEdit = edit
+                }
             }
 
             completionItem.extraData = completionData.extraData;
@@ -267,6 +273,27 @@ class CompletionSupportProvider {
         })
 
         return CompletionList.create(completionItems, completionData.widgetData?.truncated ?? false)
+    }
+
+    private getQuotedCompletionEdit (completion: string, bounds: Bounds | undefined, document: TextDocument, cursor: Position): TextEdit | undefined {
+        const quote = completion[0]
+        if (bounds == null || completion.length < 2 || (quote !== '"' && quote !== "'") || !completion.endsWith(quote)) {
+            return undefined
+        }
+
+        const { left, right } = bounds
+        const offset = document.offsetAt(cursor)
+        const code = document.getText()
+        if (left >= offset || offset >= right || code[left] !== quote || code[right - 1] !== quote) {
+            return undefined
+        }
+
+        const range = { start: document.positionAt(left), end: document.positionAt(right) }
+        if (range.start.line !== cursor.line || range.end.line !== cursor.line) {
+            return undefined
+        }
+
+        return TextEdit.replace(range, completion)
     }
 
     /**
