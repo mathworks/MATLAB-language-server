@@ -119,6 +119,24 @@ describe('ClientCapabilitiesManager', () => {
         })
     })
 
+    describe('hasHierarchicalDocumentSymbolSupport', () => {
+        it('should return true when hierarchicalDocumentSymbolSupport is true', () => {
+            ClientCapabilitiesManager.initialize({
+                textDocument: {
+                    documentSymbol: { hierarchicalDocumentSymbolSupport: true }
+                }
+            })
+
+            assert.strictEqual(ClientCapabilitiesManager.hasHierarchicalDocumentSymbolSupport(), true)
+        })
+
+        it('should return false when documentSymbol is not present', () => {
+            ClientCapabilitiesManager.initialize({ textDocument: {} })
+
+            assert.strictEqual(ClientCapabilitiesManager.hasHierarchicalDocumentSymbolSupport(), false)
+        })
+    })
+
     describe('hasSemanticTokensRefresh', () => {
         it('should return true when refreshSupport is true', () => {
             ClientCapabilitiesManager.initialize({
