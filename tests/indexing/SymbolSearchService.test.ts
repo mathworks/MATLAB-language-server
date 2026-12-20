@@ -645,6 +645,37 @@ describe('SymbolSearchService', () => {
         }
 
         refsAndDefsTestCases.forEach(runFindReferencesTestCase)
+
+        function runFindReferencesExcludingDeclarationTestCase (testCaseInfo: RefsAndDefsTestCaseInfo): void {
+            it(`excludes declarations when includeDeclaration is false for ${testCaseInfo.caseName}`, () => {
+                const refs = findReferences(
+                    `${testCaseInfo.caseName}.m`, testCaseInfo.position, fileInfoIndex, documentManager,
+                    RequestType.References, false
+                )
+
+                const expectedRefs = testCaseInfo.expectedRefs.filter(ref => !testCaseInfo.expectedDefs.some(
+                    def => def.every((value, index) => value === ref[index])
+                ))
+
+                assertDeepStrictEqualIgnoringOrder(
+                    refs,
+                    createLocations(`${testCaseInfo.caseName}.m`, expectedRefs)
+                )
+            })
+        }
+
+        refsAndDefsTestCases.forEach(runFindReferencesExcludingDeclarationTestCase)
+
+        it('includes declarations when includeDeclaration is true', () => {
+            const refs = findReferences(
+                'F_1.m', Position.create(0, 11), fileInfoIndex, documentManager, RequestType.References, true
+            )
+
+            assertDeepStrictEqualIgnoringOrder(
+                refs,
+                createLocations('F_1.m', [[0, 9, 0, 12], [3, 0, 3, 3]])
+            )
+        })
     })
 
     describe('#findDefinitions', () => {

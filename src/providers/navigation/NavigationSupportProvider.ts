@@ -58,7 +58,10 @@ class NavigationSupportProvider {
                 uri, params.position, this.fileInfoIndex, documentManager, this.pathResolver, this.indexer, requestType
             )
         } else {
-            return SymbolSearchService.findReferences(uri, params.position, this.fileInfoIndex, documentManager, requestType)
+            const includeDeclaration = 'context' in params ? params.context.includeDeclaration : true
+            return SymbolSearchService.findReferences(
+                uri, params.position, this.fileInfoIndex, documentManager, requestType, includeDeclaration
+            )
         }
     }
 
