@@ -1,6 +1,7 @@
 // Copyright 2022 - 2023 The MathWorks, Inc.
 
 import * as yargs from 'yargs'
+import { hideBin } from 'yargs/helpers'
 import { Argument } from '../lifecycle/ConfigurationManager'
 
 export interface CliArgs {
@@ -72,5 +73,51 @@ function makeParser (): yargs.Argv<CliArgs> {
  */
 export function getCliArgs (args?: string[]): CliArgs {
     const cliParser = makeParser()
-    return (args != null) ? cliParser.parseSync(args) : cliParser.parseSync()
+    return cliParser.parseSync(joinDashPrefixedValues(args ?? hideBin(process.argv)))
+}
+
+/**
+ * yargs treats any token beginning with "-" as a new flag, so a value such as
+ * `--matlabLaunchCommandArgs "-nosplash -nodisplay"` is rejected. For options whose
+ * values may legitimately begin with "-", merge the option and its value into the
+ * `--option=value` form, which yargs parses correctly.
+ *
+ * The following token is left alone if it is a long option (e.g. `--stdio`) or the
+ * help flag, so that omitting a value still behaves as before.
+ *
+ * @param args The command line arguments
+ * @returns The arguments with dash-prefixed option values joined to their option
+ */
+function joinDashPrefixedValues (args: string[]): string[] {
+    // Defined here rather than at module scope to avoid the circular import with ConfigurationManager
+    const dashValueOptions: string[] = [
+        Argument.MatlabLaunchCommandArguments,
+        Argument.MatlabInstallationPath,
+        Argument.SnippetIgnoreList
+    ]
+    const result: string[] = []
+
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]
+
+        if (arg === '--') {
+            result.push(...args.slice(i))
+            break
+        }
+
+        const next = args[i + 1]
+        const isDashPrefixedValue = i + 1 < args.length &&
+            next.startsWith('-') &&
+            !next.startsWith('--') &&
+            next !== '-h'
+
+        if (isDashPrefixedValue && dashValueOptions.some(option => arg === `--${option}`)) {
+            result.push(`${arg}=${next}`)
+            i++
+        } else {
+            result.push(arg)
+        }
+    }
+
+    return result
 }
