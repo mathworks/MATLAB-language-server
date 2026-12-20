@@ -163,6 +163,17 @@ export async function startServer (): Promise<void> {
             }
         }
 
+        if (ClientCapabilitiesManager.hasWorkspaceFolders()) {
+            // Statically register for workspace folder change notifications. Otherwise, the
+            // notification is dynamically registered, which not all clients support.
+            initResult.capabilities.workspace = {
+                workspaceFolders: {
+                    supported: true,
+                    changeNotifications: true
+                }
+            }
+        }
+
         return initResult
     })
 
