@@ -41,6 +41,7 @@ import TestingService from './providers/testing/TestingService'
 import { handleDefaultEditorConfigChange, setDefaultEditorVsCode } from './utils/DefaultEditorUtils'
 import FileInfoIndex from './indexing/FileInfoIndex'
 import ProjectEventNotifier from './projects/ProjectEventNotifier'
+import { setInitialWorkspaceFolders } from './utils/WorkspaceFolderUtils'
 
 export async function startServer (): Promise<void> {
     cacheAndClearProxyEnvironmentVariables()
@@ -120,6 +121,7 @@ export async function startServer (): Promise<void> {
     // Handles an initialization request
     connection.onInitialize((params: InitializeParams) => {
         ClientCapabilitiesManager.initialize(params.capabilities)
+        setInitialWorkspaceFolders(params)
 
         // Defines the capabilities supported by this language server
         const initResult: InitializeResult = {
@@ -157,6 +159,17 @@ export async function startServer (): Promise<void> {
                         tokenModifiers: SEMANTIC_TOKEN_MODIFIERS
                     },
                     full: true
+                }
+            }
+        }
+
+        if (ClientCapabilitiesManager.hasWorkspaceFolders()) {
+            // Statically register for workspace folder change notifications. Otherwise, the
+            // notification is dynamically registered, which not all clients support.
+            initResult.capabilities.workspace = {
+                workspaceFolders: {
+                    supported: true,
+                    changeNotifications: true
                 }
             }
         }

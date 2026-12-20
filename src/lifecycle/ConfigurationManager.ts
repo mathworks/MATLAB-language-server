@@ -5,6 +5,7 @@ import ClientCapabilitiesManager from './ClientCapabilitiesManager'
 import { reportTelemetrySettingsChange } from '../logging/TelemetryUtils'
 import { getCliArgs } from '../utils/CliUtils'
 import ClientConnection from '../ClientConnection'
+import Logger from '../logging/Logger'
 
 export enum Argument {
     // Basic arguments
@@ -107,7 +108,9 @@ export class ConfigurationManager {
         this.hasConfigurationCapability = ClientCapabilitiesManager.hasWorkspaceConfiguration()
 
         if (ClientCapabilitiesManager.hasDynamicConfigurationRegistration()) {
-            void connection.client.register(DidChangeConfigurationNotification.type)
+            connection.client.register(DidChangeConfigurationNotification.type).catch(err => {
+                Logger.warn(`Failed to register for configuration change notifications: ${String(err)}`)
+            })
         }
 
         connection.onDidChangeConfiguration(params => { void this.handleConfigurationChanged(params) })

@@ -1,7 +1,7 @@
 // Copyright 2024-2026 The MathWorks, Inc.
 
 import { WorkspaceFolder, WorkspaceFoldersChangeEvent } from 'vscode-languageserver'
-import ClientConnection, { Connection } from '../ClientConnection'
+import ClientConnection from '../ClientConnection'
 import Logger from '../logging/Logger'
 import MatlabLifecycleManager from './MatlabLifecycleManager'
 import * as os from 'os'
@@ -9,6 +9,7 @@ import path from 'path'
 import MVM, { IMVM, MatlabMVMConnectionState } from '../mvm/impl/MVM'
 import parse from '../mvm/MdaParser'
 import * as FileNameUtils from '../utils/FileNameUtils'
+import { getWorkspaceFolders } from '../utils/WorkspaceFolderUtils'
 
 export default class PathSynchronizer {
     constructor (private readonly matlabLifecycleManager: MatlabLifecycleManager, private readonly mvm: MVM) {}
@@ -27,7 +28,7 @@ export default class PathSynchronizer {
 
         this.mvm.on(IMVM.Events.stateChange, (state: MatlabMVMConnectionState) => {
             if (state === MatlabMVMConnectionState.CONNECTED) {
-                void this.handleMatlabConnected(clientConnection)
+                void this.handleMatlabConnected()
             }
         })
 
@@ -37,17 +38,15 @@ export default class PathSynchronizer {
     /**
      * Handles synchronizing the MATLAB path with the current workspace folders when MATLAB
      * has been connected.
-     *
-     * @param clientConnection The current client connection
      */
-    private async handleMatlabConnected (clientConnection: Connection): Promise<void> {
+    private async handleMatlabConnected (): Promise<void> {
         if (!this.mvm.isReady()) {
             // As the connection was just established, this should not happen
             Logger.warn('MVM is not ready after connection established')
             return
         }
 
-        const workspaceFolders = await clientConnection.workspace.getWorkspaceFolders()
+        const workspaceFolders = await getWorkspaceFolders()
         if (workspaceFolders == null || workspaceFolders.length === 0) {
             // No workspace folders - no action needs to be taken
             return

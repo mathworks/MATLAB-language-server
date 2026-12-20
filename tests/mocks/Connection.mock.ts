@@ -9,7 +9,15 @@ export default function getMockConnection (): any {
             info: sinon.stub(),
             log: sinon.stub()
         },
-        sendNotification: sinon.stub()
+        sendNotification: sinon.stub(),
+        onDidChangeConfiguration: sinon.stub(),
+        client: {
+            register: sinon.stub().resolves()
+        },
+        workspace: {
+            getWorkspaceFolders: sinon.stub().resolves(null),
+            onDidChangeWorkspaceFolders: sinon.stub()
+        }
     }
 
     return mockConnection
